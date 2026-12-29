@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Render data/scored.json (+ Connections.csv + data/enrich.json) -> hitlist.html"""
 import html, json, pathlib, urllib.parse
-from datetime import datetime
+from datetime import datetime, timezone
 import yaml, network
 
 HERE = pathlib.Path(__file__).parent
@@ -12,6 +12,11 @@ conns = network.load()
 decisions = json.loads((HERE / "data/decisions.json").read_text()) if (HERE / "data/decisions.json").exists() else {}
 TRACKS = CFG["tracks"]
 def band_for(score): return "strong" if score >= CFG["bands"]["strong"] else "good" if score >= CFG["bands"]["good"] else "weak"
+def is_closed(r):
+    """Probably closed: no source has listed it for closed_after_days."""
+    try: age = (datetime.now(timezone.utc) - datetime.fromisoformat(r["last_seen"])).days
+    except (KeyError, ValueError): return False
+    return age >= CFG.get("closed_after_days", 30)
 rows = [r for r in rows if max(r.get("track_scores", {}).values(), default=-999) >= CFG["bands"]["show_min"]]
 
 def e(s): return html.escape(str(s or ""))
@@ -53,6 +58,7 @@ tr.hide{{display:none}}
   <button class="chip" data-f="follow">Follow up <b id="n-follow">0</b></button>
   <button class="chip" data-f="applied">Applied <b id="n-applied">0</b></button>
   <button class="chip" data-f="notfit">Not a fit <b id="n-notfit">0</b></button>
+  <button class="chip" data-f="closed" title="Not listed by any source for {CFG.get('closed_after_days', 30)} days. Roles you marked stay where you put them.">Closed <b id="n-closed">0</b></button>
   <span class="grow"></span>
   <button class="chip" id="refresh" title="LinkedIn past 24h + alert mail + boards, ~5 min">Refresh</button>
   <button class="chip" id="refresh-full" title="LinkedIn past week, ~20 min">Full</button>
@@ -97,7 +103,7 @@ for r in rows:
         if decisions.get(k, {}).get("status"): st = decisions[k]["status"]; break
     ts = r.get("track_scores", {})
     tattrs = " ".join(f"data-sc-{k}='{v}' data-b-{k}='{band_for(v)}' data-tier-{k}='{e(r.get('track_tier',{}).get(k,''))}'" for k, v in ts.items())
-    out.append(f"""<tr data-id='{e(r['id'])}' data-ids='{e("|".join(r.get("all_ids", [r["id"]])))}' data-g='{e("g:" + r.get("gkey", ""))}' data-s='{e(st)}' data-days='{r['days'] if r['days'] is not None else 999}' {tattrs}><td><span class='band {r['band']}'>{r['score']}</span>
+    out.append(f"""<tr data-id='{e(r['id'])}' data-ids='{e("|".join(r.get("all_ids", [r["id"]])))}' data-g='{e("g:" + r.get("gkey", ""))}' data-s='{e(st)}' data-closed='{1 if is_closed(r) else ''}' data-days='{r['days'] if r['days'] is not None else 999}' {tattrs}><td><span class='band {r['band']}'>{r['score']}</span>
 <div class='acts'><button class='b-applied' data-s='applied'>Applied</button><button class='b-follow' data-s='follow'>Follow up</button><button class='b-notfit' data-s='notfit'>Not a fit</button></div></td>
 <td class='title'><a href='{e(r['url'])}' target=_blank>{e(r['title'])}</a><br><span class='co'>{e(r['company'])} · {e(r['location'])}</span></td>
 <td>{posted}</td><td>{''.join(f"<span class='tag'>{t if t.startswith('<span') else e(t)}</span>" for t in tags)}</td>
@@ -110,6 +116,8 @@ out.append("""</table></div>
   var TRACKS=__TRACKS__, SHOW_MIN=__SHOW_MIN__;
   var track = (function(){ try { return localStorage.getItem(TKEY) || Object.keys(TRACKS)[0]; } catch(e){ return Object.keys(TRACKS)[0]; } })();
   if (!TRACKS[track]) track = Object.keys(TRACKS)[0];
+  // Unlisted for a while and never marked. Any mark keeps a role in its own view.
+  function isClosed(tr){ return tr.dataset.closed==='1' && !(d[tr.dataset.id]||{}).status; }
   // Each row carries a score per track; the active tab decides which one
   // shows, whether the row is in range, and the sort order.
   function applyTrack(){
@@ -126,7 +134,7 @@ out.append("""</table></div>
     }).forEach(function(tr){ tbody.appendChild(tr); });
     document.querySelectorAll('.chip[data-sort]').forEach(function(c){ c.classList.toggle('on', c.dataset.sort===sortBy); });
     Object.keys(TRACKS).forEach(function(k){
-      var n=rows.filter(function(tr){ var v=tr.getAttribute('data-sc-'+k); return v!==null && +v>=SHOW_MIN && (d[tr.dataset.id]||{}).status!=='notfit'; }).length;
+      var n=rows.filter(function(tr){ var v=tr.getAttribute('data-sc-'+k); return v!==null && +v>=SHOW_MIN && (d[tr.dataset.id]||{}).status!=='notfit' && !isClosed(tr); }).length;
       var el=document.getElementById('n-t-'+k); if(el) el.textContent=n;
     });
     document.querySelectorAll('.tab').forEach(function(t){ t.classList.toggle('on', t.dataset.t===track); });
@@ -175,14 +183,15 @@ out.append("""</table></div>
     fetch('/refresh?window='+window,{method:'POST'}).then(function(r){return r.json();}).then(function(j){ rs.textContent=j.error||'Starting…'; setTimeout(pollStatus, 1500); }); }
   if(SERVED) pollStatus();
   function paint(){
-    var n={follow:0,applied:0,notfit:0,new:0};
+    var n={follow:0,applied:0,notfit:0,new:0,closed:0};
     document.querySelectorAll('tr[data-id]').forEach(function(tr){
       var s=(d[tr.dataset.id]||{}).status||''; tr.dataset.s=s; if(n[s]!==undefined) n[s]++;
-      if(!s && tr.dataset.ontrack==='1') n.new++;
-      var show = (view==='open' ? s!=='notfit' : view==='new' ? !s : s===view) && tr.dataset.ontrack==='1';
+      var shut=isClosed(tr);
+      if(!s && tr.dataset.ontrack==='1') n[shut?'closed':'new']++;
+      var show = (view==='closed' ? shut : view==='open' ? s!=='notfit' && !shut : view==='new' ? !s && !shut : s===view) && tr.dataset.ontrack==='1';
       tr.classList.toggle('hide', !show);
     });
-    ['follow','applied','notfit','new'].forEach(function(k){ document.getElementById('n-'+k).textContent=n[k]; });
+    ['follow','applied','notfit','new','closed'].forEach(function(k){ document.getElementById('n-'+k).textContent=n[k]; });
     document.querySelectorAll('.chip[data-f]').forEach(function(c){ c.classList.toggle('on', c.dataset.f===view); });
   }
   document.addEventListener('click', function(ev){

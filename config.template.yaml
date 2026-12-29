@@ -8,7 +8,7 @@ searches:
   remote_us: __REMOTE__
   # r86400 = past 24h, r604800 = past week, r2592000 = past month
   time_window: r604800
-  pages_per_search: 2          # 25 cards per page from the guest endpoint
+  pages_per_search: 3          # 10 cards per page from the guest endpoint
 
 # Title tiers per track, matched case-insensitively against the job title.
 # director -- Jason, 13 Sep 2026: "director, senior director, senior manager
@@ -27,7 +27,7 @@ locations:
   target: '__TARGET_RE__'
   target_score: 20
   remote_score: 15           # location or title literally says remote
-  remote_filter_score: 6     # only LinkedIn's remote filter says so; office city shown
+  remote_filter_score: 6     # found by the nationwide search; may or may not be remote
   # Anything else is excluded unless the posting is remote.
   other_score: -100
 
@@ -37,6 +37,9 @@ recency:                       # days since posted -> bonus. Steep on purpose.
   - { max_days: 7,  score: 8 }
   - { max_days: 14, score: -8 }
   - { max_days: 999, score: -25 }
+# Roles no source has listed for this long move to the Closed view, unless marked.
+closed_after_days: 30
+
 few_applicants_score: 8        # "Be among the first 25 applicants"
 
 ai_signal: '\b(ai|artificial intelligence|agentic|agents?|llms?|machine learning|generative|copilot|conversational)\b'
@@ -59,3 +62,4 @@ bands:
 fetch:
   delay_seconds: 2.5
   detail_min_tier_score: 40    # only fetch the full page for titles that clear a tier
+  detail_max_age_days: 30      # older postings are not worth a page fetch

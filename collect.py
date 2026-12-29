@@ -10,7 +10,7 @@ and last_seen so recency survives across runs. Detail pages are fetched once
 and cached; re-runs only pay for new postings.
 """
 import argparse, json, pathlib, random, re, sys, time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import requests, yaml
 from bs4 import BeautifulSoup
 
@@ -22,6 +22,7 @@ CFG = yaml.safe_load((HERE / "config.yaml").read_text())
 UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/128.0 Safari/537.36")
 SEARCH = "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search"
+PAGE_SIZE = 10     # the guest endpoint returns 10 cards per page (was assumed 25, which skipped results 11-25)
 VIEW = "https://www.linkedin.com/jobs/view/{id}"
 S = requests.Session(); S.headers["User-Agent"] = UA
 S.headers["Accept-Language"] = "en-US,en;q=0.9"
@@ -63,11 +64,24 @@ def parse_cards(html):
             "posted": (t.get("datetime") if t else None),
         }
 
+def title_in_field(t):
+    """Is this lower-cased title a design/UX role? The one place that decides,
+    shared by every collector and by score.py."""
+    if not re.search(CFG["design_signal"], t) or re.search(CFG["design_exclude"], t): return False
+    soft = CFG.get("design_exclude_soft")
+    if soft and re.search(soft, t) and not re.search(CFG["explicit_ux"], t): return False
+    return True
+
+def adjacent_role(t):
+    """The approved neighbouring role this lower-cased title matches, or None."""
+    for a in CFG.get("adjacent") or []:
+        if re.search(a["title"], t) and not (a.get("not_title") and re.search(a["not_title"], t)): return a
+    return None
+
 def title_clears_tier(title):
     """Worth a detail fetch if the title clears a tier on ANY track."""
     t = title.lower()
-    if not re.search(CFG["design_signal"], t): return False
-    if re.search(CFG["design_exclude"], t): return False
+    if not title_in_field(t) and not adjacent_role(t): return False
     for tcfg in CFG["tracks"].values():
         if tcfg.get("exclude") and re.search(tcfg["exclude"], t): continue
         if any(re.search(v["pattern"], t) and v["score"] >= CFG["fetch"]["detail_min_tier_score"]
@@ -119,7 +133,7 @@ def main():
     if a.detail_only: passes = []
     for kw, loc, extra in passes:
         for page in range(sc["pages_per_search"]):
-            html = get(SEARCH, keywords=kw, location=loc, f_TPR=a.window, start=page * 25, **extra)
+            html = get(SEARCH, keywords=kw, location=loc, f_TPR=a.window, start=page * PAGE_SIZE, **extra)
             n = 0
             for c in parse_cards(html):
                 n += 1
@@ -133,13 +147,15 @@ def main():
                 if c["id"] not in seen_before: new += 1; seen_before.add(c["id"])
             print(f"  {kw:<36} {loc:<26} p{page}  {n:>2} cards")
             STORE.write_text(json.dumps(jobs, indent=1))
-            if n == 0: break
+            if n < PAGE_SIZE: break          # last page reached
             nap()
     STORE.write_text(json.dumps(jobs, indent=1))
     print(f"\n{len(jobs)} jobs in store, {new} new this run")
 
     if a.no_detail: return
-    todo = [j for j in jobs.values() if not j.get("detail_fetched") and title_clears_tier(j.get("title", ""))]
+    oldest = (datetime.now(timezone.utc) - timedelta(days=CFG["fetch"].get("detail_max_age_days", 30))).date().isoformat()
+    todo = [j for j in jobs.values() if not j.get("detail_fetched") and title_clears_tier(j.get("title", ""))
+            and (j.get("posted") or j["first_seen"])[:10] >= oldest]
     print(f"fetching detail for {len(todo)} tier-clearing postings")
     for i, j in enumerate(todo, 1):
         html = get(VIEW.format(id=j["id"]))

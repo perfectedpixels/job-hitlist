@@ -65,7 +65,10 @@ cp autofill/resume.template.yaml resume.yaml   # then fill it in by hand
 - `config.yaml` is where you tune titles, cities and weights.
 - `watchlist.yaml` is where you add companies to poll directly. For a
   Greenhouse, Lever or Ashby board the slug is the path on their careers
-  page (`boards.greenhouse.io/<slug>`).
+  page (`boards.greenhouse.io/<slug>`). Companies with their own careers
+  system go under `sites:` with a `kind` from `ADAPTERS` in `careers.py` and
+  a list of `queries`; `kind: workday` also needs `host` and `board`, both
+  taken from the careers page URL.
 - Edit `resume.yaml` when your resume changes, then re-run
   `./run autofill/build_userscript.py` and re-paste into Tampermonkey.
 

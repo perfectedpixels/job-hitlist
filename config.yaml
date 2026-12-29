@@ -10,6 +10,13 @@ searches:
     - Head of Product Design
     - VP Product Design
     - Director Design
+    - Head of UX
+    - VP User Experience
+    - Director Experience Design
+    - UX Design Manager
+    - Creative Director Digital Product
+    - Director Digital Experience
+    - Experience Architect
     # Principal / IC track (16 Sep 2026)
     - Principal Product Designer
     - Senior Principal Designer
@@ -22,11 +29,12 @@ searches:
     - Los Angeles, California
     - Orange County, California
     - San Diego, California
-  # One extra pass over the whole US with the remote filter on.
+  # One extra pass over the whole US. LinkedIn ignores its remote filter here,
+  # so results are nationwide and score.py labels what each posting says.
   remote_us: true
   # r86400 = past 24h, r604800 = past week, r2592000 = past month
   time_window: r604800
-  pages_per_search: 2          # 25 cards per page from the guest endpoint
+  pages_per_search: 3          # 10 cards per page from the guest endpoint
 
 # Title tiers per track, matched case-insensitively against the job title.
 # director -- Jason, 13 Sep 2026: "director, senior director, senior manager
@@ -37,9 +45,10 @@ tracks:
   director:
     label: Director path
     tiers:
-      strong: { pattern: '\b(senior director|sr\.? director|director|senior manager|sr\.? manager)\b', score: 100 }
+      # the last branch catches "Senior Product Design Manager", "Sr. UX Manager"
+      strong: { pattern: '\b(director|senior manager|sr\.? manager|(senior|sr\.?) [\w&/ ]{0,30}\bmanager)\b', score: 100 }
       vp:     { pattern: '\b(vp|vice president|svp|evp)\b',  score: 80, note: 'VP: confirm company is small enough' }
-      head:   { pattern: '\b(head of|chief design)\b',        score: 75 }
+      head:   { pattern: '\b(head of|head,|chief design)\b',  score: 100 }   # 28 Dec 2026: was 75
       other:  { pattern: '\b(manager|lead|principal)\b',     score: 40 }
   ic:
     label: Principal / IC path
@@ -48,20 +57,58 @@ tracks:
     tiers:
       strong: { pattern: '\b(senior principal|sr\.? principal|principal|senior staff|sr\.? staff|distinguished)\b', score: 100 }
       staff:  { pattern: '\bstaff\b',                          score: 90 }
-      lead:   { pattern: '\b(design lead|lead (product )?designer|lead ux)\b', score: 65 }
+      lead:   { pattern: '\b(design lead|lead (product )?designer|lead ux|lead [\w ]{0,12}experience architect)\b', score: 65 }
       senior: { pattern: '\b(senior|sr\.?) (product |ux |experience )?designer\b', score: 35 }
 
+# Neighbouring roles, added 28 Dec 2026. `title` lets a posting in even
+# though the rules below would drop it; `needs_ux: true` also requires the
+# description to mention UX or product design at least twice. They score
+# `adjacent_adjustment` against a core design title unless they set their own.
+adjacent:
+  - name: experience architect
+    title: '\b(experience|ux|conversation(al)?)\b.*\barchitect\b|\bexperience creator\b'
+    not_title: '\b(solutions?|software|technical|data|cloud|landscape|interior|engineer|customer service)\b'
+    adjustment: 0              # closest match: no discount
+  - name: creative director
+    title: '\bcreative director\b|\bdirector of (integrated )?creative\b'
+    not_title: '\b(video|packaging|print|fashion|apparel|womens|retail|events?|games?|art|film|label|jewelry)\b'
+    needs_ux: true
+  - name: customer / digital experience
+    title: '\b(customer|digital|member|client|web|site)\b.*\bexperience\b|\bcx\b'
+    not_title: '\b(engineer|engineering|retail store|analytics|reporting|software)\b'
+    needs_ux: true
+adjacent_ux_words: '\b(ux|user experience|product design(ers?)?|interaction design(ers?)?|design systems?)\b'
+adjacent_adjustment: -10
+
+# UX / product design managers below senior: only in the target cities or when
+# the posting itself says remote. Elsewhere they keep the low `other` tier.
+local_manager_score: 90
+
 # The title must look like a design/UX role...
-design_signal: '\b(product design|ux|user experience|experience design|design)\b'
+# (28 Dec 2026: "designers?" added. "design\b" alone never matched "Product
+# Designer", so every Principal/Staff Product Designer title was being dropped.)
+design_signal: '\b(human interface|ux|ui|user experience|design|designers?)\b'
 # ...and must not be one of these neighbouring disciplines.
-design_exclude: '\b(engineer|engineering|industrial|mechanical|electrical|graphic|instructional|learning|hardware|game|sound|architect|architectural|interior|fashion|motion|packaging|apparel|jewelry|landscape|civil|structural|textile|textiles|apparel|semiconductor|silicon|asic|rtl|chip|data hall|data center|datacenter|methodology|circuit|analog|hvac|mep|store|retail store|visual merchandising|print|construction|design-? ?build|long span|bridge|highway|facilities|plumbing|laminate|flooring|resilient|tile|carpet|furniture|decor|home|kitchen|bath|event design|events|exhibit|lighting|floral|runway|aviation|airport|workplace design|urban|transit|rail|roadway|infrastructure|environmental|site design|aerostructure|aerostructures|airframe|structural design|mechanical design|hardware design|preconstruction|logic design|stacked|marketing operations|operational design|photonic|circuit|rtl|asic|verification|researcher|research scientist|package design|package)\b'
+design_exclude: '\b(engineer|engineering|industrial|mechanical|electrical|graphic|instructional|sound|architect|architectural|interior|fashion|packaging|apparel|jewelry|landscape|civil|structural|textile|textiles|silicon|asic|rtl|data hall|circuit|analog|hvac|mep|visual merchandising|construction|design-? ?build|long span|highway|plumbing|laminate|flooring|resilient|tile|carpet|furniture|decor|bath|event design|lighting|floral|runway|workplace design|urban|roadway|site design|aerostructure|aerostructures|airframe|structural design|mechanical design|hardware design|preconstruction|logic design|stacked|operational design|photonic|researcher|research scientist|package design|package|piping|pcb|substation|drafting|cad|control systems|i&c|mask|layout|level designer|costume|footwear|floor|plant|protein|antibody|process design|trial design|clinical design|biotherapeutics|dcde|dc design)\b'
+# Words that only signal the wrong field when nothing in the title says UX or
+# product design: "Director, UX, Amazon Home" stays, "Home Design Manager" goes.
+design_exclude_soft: '\b((?<!machine )learning|hardware|game|motion|semiconductor|chip|data center|datacenter|methodology|store|retail store|print|bridge|facilities|home|kitchen|events|exhibit|aviation|airport|transit|rail|(?<!ai )infrastructure|environmental|marketing operations|verification)\b'
+explicit_ux: '\b(human interface|ux|ui|user experience|experience design(er)?|product design(er)?|interaction design(er)?)\b'
 
 locations:
   # +20 if the job location matches. Seattle, LA, OC, SD per resume.yaml.
-  target: '\b(seattle|bellevue|redmond|kirkland|renton|bothell|washington|los angeles|santa monica|culver city|burbank|pasadena|irvine|orange county|costa mesa|newport beach|anaheim|san diego|carlsbad|la jolla)\b'
+  # 28 Dec 2026: suburbs of the same four metros added; "washington" no longer
+  # matches Washington, DC.
+  target: '\b(seattle|bellevue|redmond|kirkland|renton|bothell|tukwila|lynnwood|mountlake terrace|everett|issaquah|tacoma|washington(?!,? ?d\.?c)|wa|los angeles|santa monica|culver city|burbank|glendale|pasadena|el segundo|hawthorne|torrance|long beach|west hollywood|beverly hills|playa vista|universal city|venice, ca|irvine|orange county|costa mesa|newport beach|huntington beach|tustin|santa ana|anaheim|laguna beach|aliso viejo|san diego|carlsbad|la jolla)\b'
   target_score: 20
   remote_score: 15           # location or title literally says remote
-  remote_filter_score: 6     # only LinkedIn's remote filter says so; office city shown
+  remote_filter_score: 6     # found by the nationwide search; may or may not be remote
+  # Company boards list worldwide roles; these tell US ones from the rest.
+  us: '\b(united states|usa|u\.s\.|us|alabama|alaska|arizona|arkansas|california|colorado|connecticut|delaware|florida|georgia|hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|maine|maryland|massachusetts|michigan|minnesota|mississippi|missouri|montana|nebraska|nevada|new hampshire|new jersey|new mexico|new york|north carolina|north dakota|ohio|oklahoma|oregon|pennsylvania|rhode island|south carolina|south dakota|tennessee|texas|utah|vermont|virginia|washington|wisconsin|wyoming|san francisco)\b|, ?(al|ak|az|ar|ca|co|ct|de|fl|ga|hi|id|il|in|ia|ks|ky|la|me|md|ma|mi|mn|ms|mo|mt|ne|nv|nh|nj|nm|ny|nc|nd|oh|ok|or|pa|ri|sc|sd|tn|tx|ut|vt|va|wa|wv|wi|wy|dc)\b'
+  not_us: '\b(canada|toronto|vancouver, b|montreal|ontario|british columbia|mexico city|india|, on,)\b'
+  # 28 Dec 2026: rank non-local roles lower, never hide them. Taken off
+  # after the show_min test, and never pushes a shown role below show_min.
+  nonlocal_penalty: 30
   # Anything else is excluded unless the posting is remote.
   other_score: -100
 
@@ -71,6 +118,9 @@ recency:                       # days since posted -> bonus. Steep on purpose.
   - { max_days: 7,  score: 8 }
   - { max_days: 14, score: -8 }
   - { max_days: 999, score: -25 }
+# Roles no source has listed for this long move to the Closed view, unless marked.
+closed_after_days: 30
+
 few_applicants_score: 8        # "Be among the first 25 applicants"
 
 ai_signal: '\b(ai|artificial intelligence|agentic|agents?|llms?|machine learning|generative|copilot|conversational)\b'
@@ -93,3 +143,4 @@ bands:
 fetch:
   delay_seconds: 2.5
   detail_min_tier_score: 40    # only fetch the full page for titles that clear a tier
+  detail_max_age_days: 30      # older postings are not worth a page fetch

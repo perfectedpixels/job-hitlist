@@ -65,7 +65,8 @@ def main():
         print(f"  kept {names[slug][:24]:<24} {title[:50]}")
         time.sleep(0.3)
     C.STORE.write_text(json.dumps(jobs, indent=1))
-    WL.write_text(re.sub(r"\n(boards:)", r"\n\1", WL.read_text().split("boards:")[0]) + yaml.safe_dump({"boards": wl["boards"]}, sort_keys=False, allow_unicode=True))
+    # Dump the whole file: writing only `boards` used to erase the `sites` section.
+    if new_cos: WL.write_text(re.sub(r"\n(boards:)", r"\n\1", WL.read_text().split("boards:")[0]) + yaml.safe_dump(wl, sort_keys=False, allow_unicode=True))
     print(f"{kept} design-leadership postings imported; {len(new_cos)} companies added to watchlist: {', '.join(new_cos)}")
 
 if __name__ == "__main__":

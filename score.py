@@ -3,6 +3,7 @@
 import json, pathlib, re
 from datetime import datetime, timezone, date
 import yaml
+import collect as C
 
 HERE = pathlib.Path(__file__).parent
 CFG = yaml.safe_load((HERE / "config.yaml").read_text())
@@ -14,14 +15,30 @@ def days_since(iso):
     except ValueError: return None
     return (datetime.now(timezone.utc).date() - d).days
 
+# LinkedIn's guest search ignores its remote filter (tested 28 Dec 2026: remote,
+# on-site and no filter return the same ids), so a nationwide hit says nothing
+# about remote. These labels quote the posting instead; they never move the score.
+OFFICE = re.compile(r"\b(hybrid|in[- ]person|in[- ]office|in the office|from (the|our) office|on-?site (role|position|work)|commutable|not (a |currently )?remote|no remote)\b")
+REMOTE = re.compile(r"\b(fully remote|100% remote|remote[- ]first|work from anywhere|work remotely|(role|position|job|opportunity) (is|can be)( \w+){0,2} remote|remote (position|role|opportunity|eligible)|(us|u\.s\.|usa)[- ,(]*remote|remote[- ,(]+(us|u\.s\.|usa|united states))\b")
+COUNTRY_ONLY = {"united states", "united states of america", "us", "usa"}   # no city given
+def workplace_note(desc):
+    office, remote = bool(OFFICE.search(desc)), bool(REMOTE.search(desc))
+    if office and remote: return "mentions remote and office: check"
+    if office: return "office or hybrid per posting"
+    if remote: return "remote per posting"
+    return "outside target cities: remote not stated"
+
 def score(j):
     t = (j.get("title") or "").lower()
     loc = (j.get("location") or "").lower()
     desc = (j.get("description") or "").lower()
     parts, notes = {}, []
 
-    if not re.search(CFG["design_signal"], t) or re.search(CFG["design_exclude"], t):
-        return None
+    adj = None
+    if not C.title_in_field(t):
+        adj = C.adjacent_role(t)
+        if not adj: return None
+        if adj.get("needs_ux") and len(re.findall(CFG["adjacent_ux_words"], desc)) < 2: return None
     # Tier per track. A job is kept if it clears a tier on ANY track; the
     # non-tier parts (location, recency, AI) are shared, so each track's score
     # is tier + shared. render.py shows one tab per track.
@@ -33,28 +50,43 @@ def score(j):
                 track_tiers[tname] = (name, v["score"], v.get("note"))
                 break
     if not track_tiers: return None
+    # A UX/product design manager counts as a real target only when local or remote.
+    lm = CFG.get("local_manager_score")
+    if lm and track_tiers.get("director", ("",))[0] == "other" and re.search(r"\bmanager\b", t) and re.search(CFG["explicit_ux"], t):
+        remote_ok = re.search(r"\bremote\b", loc + " " + t) or (REMOTE.search(desc) and not OFFICE.search(desc))
+        if remote_ok or re.search(CFG["locations"]["target"], loc): track_tiers["director"] = ("manager", lm, None)
     # primary tier for the legacy single score = the best-scoring track
     best_t = max(track_tiers, key=lambda k: track_tiers[k][1])
     tier, parts["tier"], note = track_tiers[best_t]
     if note: notes.append(note)
+    if adj: parts["adjacent"] = adj.get("adjustment", CFG.get("adjacent_adjustment", 0)); notes.append("adjacent: " + adj["name"])
 
     L = CFG["locations"]
     # Remote only counts when LinkedIn's own remote filter found it, or the
     # location/title says so. Sniffing "remote" out of descriptions matched
     # "no remote" and "not remote" and put Kansas City in the top ten.
-    via_remote_filter = any(s.endswith("| United States") for s in j.get("sources", []))
+    via_nationwide = any(s.endswith("| United States") and not s.startswith("verify") for s in j.get("sources", [])) or loc.strip() in COUNTRY_ONLY
     says_remote = bool(re.search(r"\bremote\b", loc + " " + t))
-    if re.search(L["target"], loc): parts["location"] = L["target_score"]
+    if not loc.strip(): parts["location"] = 0; notes.append("location not given")
+    elif re.search(L["target"], loc): parts["location"] = L["target_score"]
     elif says_remote: parts["location"] = L["remote_score"]; notes.append("remote")
-    elif via_remote_filter: parts["location"] = L["remote_filter_score"]; notes.append("remote per LinkedIn filter")
+    elif via_nationwide: parts["location"] = L["remote_filter_score"]; notes.append(workplace_note(desc))
+    elif L.get("us") and re.search(L["us"], loc) and not re.search(L.get("not_us") or r"(?!)", loc):
+        # a US role read straight from a company's own board: ranked lower, not hidden
+        parts["location"] = L["remote_filter_score"]; notes.append(workplace_note(desc))
     else: parts["location"] = L["other_score"]
+
+    # Non-local: found only by the nationwide search, with an office requirement or
+    # a named city elsewhere, and no word of remote in the posting.
+    nonlocal_role = (parts["location"] == L["remote_filter_score"] and not REMOTE.search(desc)
+                     and (bool(OFFICE.search(desc)) or loc.strip() not in COUNTRY_ONLY))
 
     d = days_since(j.get("posted_detail") or j.get("posted"))
     if d is not None:
         for r in CFG["recency"]:
             if d <= r["max_days"]: parts["recency"] = r["score"]; break
     else:
-        parts["recency"] = 0
+        parts["recency"] = 0; notes.append("posting date not given")
     if j.get("applicants") and re.search(r"first 25|fewer than", j["applicants"], re.I):
         parts["few_applicants"] = CFG["few_applicants_score"]
 
@@ -67,12 +99,17 @@ def score(j):
         parts["agency"] = CFG["agency_score"]; notes.append("staffing agency / aggregator")
 
     sen = (j.get("seniority_level") or "").lower()
-    if sen in ("entry level", "associate", "internship"): return None
+    # LinkedIn mislabels some Principal and VP postings as entry level, so its
+    # level only counts against titles that do not state a senior one.
+    if sen in ("entry level", "associate", "internship") and tier in ("other", "senior", "lead"): return None
 
-    total = sum(parts.values())
+    # Demote after the visibility test, so a non-local role sinks but stays listed.
+    floor = CFG["bands"]["show_min"]; pen = L.get("nonlocal_penalty", 0) if nonlocal_role else 0
+    def demote(x): return max(floor, x - pen) if x >= floor else x
+    shared = sum(parts.values()) - parts["tier"]
+    total = demote(shared + parts["tier"])
     band = "strong" if total >= CFG["bands"]["strong"] else "good" if total >= CFG["bands"]["good"] else "weak"
-    shared = total - parts["tier"]
-    track_scores = {k: shared + v[1] for k, v in track_tiers.items()}
+    track_scores = {k: demote(shared + v[1]) for k, v in track_tiers.items()}
     track_tier = {k: v[0] for k, v in track_tiers.items()}
     return {**j, "score": total, "parts": parts, "tier": tier, "band": band,
             "days": d, "ai_hits": ai_hits, "notes": notes,
@@ -121,6 +158,7 @@ for g in groups:
     keep, rest = g["rows"][0], g["rows"][1:]
     collapsed += len(rest)
     keep["all_ids"] = [x["id"] for x in g["rows"]]
+    keep["last_seen"] = max(x.get("last_seen") or "" for x in g["rows"])   # any copy still listed counts
     # Stable key for decisions: company + title words, order-free. A reposted
     # role gets a new LinkedIn id and may become the lead row, but this key
     # stays the same, so a mark made on the old copy still applies.

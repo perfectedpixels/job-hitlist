@@ -133,6 +133,8 @@ def parse_careerbuilder(raw):
                      "received": received.isoformat(timespec="minutes")})
     return jobs
 
+LOOKS_LIKE_PLACE = re.compile(r",\s*[A-Z]{2}\b|\b(remote|virtual|hybrid|on-?site|united states|metro|area)\b", re.I)
+
 def parse_ladders(raw):
     """Two layouts seen so far:
       A "Your Skills are in High Demand":  title / "/ City, ST" / "/" / "$comp*" / Remote
@@ -155,14 +157,16 @@ def parse_ladders(raw):
         if pipe:                                            # layout B
             parts = [q.strip() for q in pipe.split("|") if q.strip()]
             if len(parts) >= 2: company, location = parts[0], parts[1]
-            elif parts: location = parts[0]
+            elif parts:                                     # one value: usually the company, no location given
+                if LOOKS_LIKE_PLACE.search(parts[0]): location = parts[0]
+                else: company = parts[0]
         else:                                               # layout A
             loc = next((x for x in L[1:4] if x.startswith("/") and len(x.strip("/ \xa0")) > 1), None)
             if loc: location = loc.strip("/ \xa0")
         if location in ("Virtual / Travel", "Virtual"): location = "Remote"
         if not location and workplace: location = workplace
         key = (title, company or location)
-        if key in seen or not location: continue
+        if key in seen or not (location or company): continue
         seen.add(key)
         jobs.append({"source": "ladders", "url": a["href"], "company": company, "title": title, "location": location,
                      "workplace": workplace, "comp": comp, "posted": received.date().isoformat(),
